@@ -113,6 +113,16 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
 .day-selector::-webkit-scrollbar{display:none}
 .day-chip{flex:0 0 auto;padding:8px 16px;border-radius:20px;border:2px solid var(--gl);background:none;color:var(--gt);font-family:'Barlow Condensed',sans-serif;font-size:13px;font-weight:700;text-transform:uppercase;cursor:pointer;transition:all .2s;white-space:nowrap}
 .day-chip.active{border-color:var(--granate);color:var(--cream);background:rgba(151,39,46,.15)}
+.pers-intro{padding:4px 14px 10px;font-size:13px;color:var(--gt);line-height:1.5}
+.pers-grupo{background:var(--gd);border:1px solid var(--gm);border-radius:12px;margin:0 14px 10px;overflow:hidden}
+.pers-grupo>summary{list-style:none;cursor:pointer;padding:13px 14px;display:flex;align-items:center;justify-content:space-between;font-family:'Bebas Neue',sans-serif;font-size:20px;letter-spacing:1.5px;color:var(--cream)}
+.pers-grupo>summary::-webkit-details-marker{display:none}
+.pers-grupo>summary::after{content:'▾';color:var(--gt);font-size:16px;margin-left:10px}
+.pers-grupo[open]>summary::after{content:'▴'}
+.pers-cnt{margin-left:auto;font-family:'Barlow Condensed',sans-serif;font-size:13px;font-weight:700;letter-spacing:.5px;color:var(--yellow)}
+.pers-ex{display:flex;align-items:flex-start;gap:12px;padding:11px 14px;border-top:1px solid var(--gm);cursor:pointer}
+.pers-ex input{width:24px;height:24px;margin-top:2px;accent-color:var(--granate);flex-shrink:0;cursor:pointer}
+.pers-ex.sel{background:rgba(151,39,46,.12)}
 /* ── SESSION FORM ── */
 .sess-ex-block{border-top:1px solid var(--gl);padding:16px 0}
 .sess-ex-title{font-family:'Barlow Condensed',sans-serif;font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;color:var(--cream)}
@@ -566,7 +576,7 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
       <div class="day-selector" id="day-selector"></div>
       <div id="exercises-container"></div>
       <div style="padding:10px 14px 0">
-        <button class="btn btn-primary" onclick="openNewSession()">➕ Registrar Sesión</button>
+        <button class="btn btn-primary" id="btn-reg-sess" onclick="openNewSession()">➕ Registrar Sesión</button>
       </div>
     </div>
   </div>
@@ -795,9 +805,13 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
       <div class="modal-title">Nueva Sesión</div>
       <button class="modal-close" onclick="closeModal('modal-session')">✕</button>
     </div>
-    <div class="form-group">
+    <div class="form-group" id="grp-sel-dia">
       <label class="form-label">Día de entrenamiento</label>
       <select class="form-select" id="sel-dia" onchange="renderSessionForm()"></select>
+    </div>
+    <div class="form-group hide" id="grp-sess-nombre">
+      <label class="form-label">Nombre de la sesión</label>
+      <input type="text" class="form-input" id="sess-nombre" maxlength="60" placeholder="Ej: Pierna + dominadas" oninput="saveDraft()">
     </div>
     <div class="form-group">
       <label class="form-label">Fecha</label>
@@ -949,6 +963,18 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
           <div style="font-size:11px;color:var(--gt);margin-top:2px">Activa la sección Hyrox (registro de marcas) para este cliente</div>
         </div>
         <input type="checkbox" id="cl-hyrox" onchange="toggleHyroxCliente(this)" style="width:26px;height:26px;accent-color:var(--granate);cursor:pointer;flex-shrink:0">
+      </div>
+    </div>
+
+    <!-- Entrenamientos personalizables (solo en edición) -->
+    <div id="personalizable-section" class="hide">
+      <div class="sep"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div>
+          <div style="font-family:'Bebas Neue',sans-serif;font-size:18px;letter-spacing:2px">Entrenamientos personalizables</div>
+          <div style="font-size:11px;color:var(--gt);margin-top:2px">En vez de días fijos, el cliente arma cada sesión eligiendo ejercicios de su ciclo activo</div>
+        </div>
+        <input type="checkbox" id="cl-personalizable" onchange="togglePersonalizableCliente(this)" style="width:26px;height:26px;accent-color:var(--granate);cursor:pointer;flex-shrink:0">
       </div>
     </div>
     <div style="height:12px"></div>
@@ -1497,6 +1523,9 @@ let currentUser  = null;
 let activeCiclo  = null;   // ciclo activo del usuario
 let sessions     = [];
 let activeDia    = 0;
+let selPers      = new Set();   // entrenamientos personalizables: ejercicios elegidos (en orden de eleccion)
+let persDia      = null;        // sesion personalizable abierta: {dia, ejercicios}
+let persAbiertos = new Set();   // grupos desplegados en el catalogo
 let editClientId = null;
 let editCicloId  = null;
 let progFilter   = 'all';
@@ -1807,6 +1836,11 @@ function renderTabla() {
     ? `<div class="ciclo-badge">🔄 ${activeCiclo.nombre} · desde ${formatDateShort(activeCiclo.fecha_inicio)}</div>`
     : '';
 
+  // Entrenamientos personalizables: catalogo de ejercicios en vez de dias fijos
+  if(esPersonalizable()){ renderTablaPers(prog); return; }
+  const regBtn = document.getElementById('btn-reg-sess');
+  if(regBtn){ regBtn.textContent = '➕ Registrar Sesión'; regBtn.disabled = false; }
+
   // Day chips
   const ds = document.getElementById('day-selector');
   ds.innerHTML='';
@@ -1868,11 +1902,157 @@ function renderTabla() {
 }
 
 // ═══════════════════════════════════════════
+// ENTRENAMIENTOS PERSONALIZABLES
+// El cliente arma cada sesion eligiendo ejercicios del catalogo (= ciclo activo,
+// agrupado por el nombre de cada dia: Pierna, Pecho...). Las sesiones se guardan
+// igual que siempre; el historial por ejercicio se enlaza por nombre.
+// ═══════════════════════════════════════════
+function esPersonalizable(){ return !!currentUser && currentUser.personalizable === true; }
+
+// Grupos del catalogo: un grupo por dia del ciclo activo, sin repetir ejercicios
+function catalogoPers(prog){
+  const vistos = new Set(), grupos = [];
+  (prog||[]).forEach(d=>{
+    const nombre = String(d.dia||'').replace(/^\s*D[ií]a\s*\d+\s*[–—-]\s*/i,'').trim() || d.dia;
+    const exs = [];
+    (d.ejercicios||[]).forEach(ex=>{
+      if(ex.informativo === true || ex.informativo === 'true') return;
+      const k = normalizeExName(ex.nombre);
+      if(vistos.has(k)) return;
+      vistos.add(k); exs.push(ex);
+    });
+    if(exs.length) grupos.push({nombre, ejercicios:exs});
+  });
+  return grupos;
+}
+
+function renderTablaPers(prog){
+  document.getElementById('day-selector').innerHTML = '';
+  const cont = document.getElementById('exercises-container');
+  cont.innerHTML = '';
+  const grupos = catalogoPers(prog);
+  // Si el ciclo cambio y algun ejercicio elegido ya no esta, se quita de la seleccion
+  const existentes = new Set(grupos.flatMap(g=>g.ejercicios.map(e=>e.nombre)));
+  [...selPers].forEach(n=>{ if(!existentes.has(n)) selPers.delete(n); });
+  const intro = document.createElement('div');
+  intro.className = 'pers-intro';
+  intro.textContent = 'Elige los ejercicios de hoy. Debajo de cada uno ves lo último que hiciste.';
+  cont.appendChild(intro);
+  grupos.forEach((g,gi)=>{
+    const det = document.createElement('details');
+    det.className = 'pers-grupo';
+    det.open = persAbiertos.has(g.nombre);
+    det.addEventListener('toggle', ()=>{ if(det.open) persAbiertos.add(g.nombre); else persAbiertos.delete(g.nombre); });
+    const sum = document.createElement('summary');
+    sum.innerHTML = '<span>'+escHtml(g.nombre)+'</span><span class="pers-cnt" data-gi="'+gi+'"></span>';
+    det.appendChild(sum);
+    g.ejercicios.forEach(ex=>{
+      const last = getLastEntry(ex.nombre);
+      let lastHtml = '<div class="ex-last" style="color:var(--gt)">Sin registros todavía</div>';
+      if(last){
+        const sText = (last.series||[]).filter(s=>s.reps>0).map(s=>s.reps+'r'+(s.kg?' @'+s.kg+'kg':'')).join(' · ');
+        lastHtml = '<div class="ex-last">Última ('+formatDateShort(last.fecha)+'): <strong>'+escHtml(sText)+'</strong>'+(last.nota?' · 📝'+escHtml(last.nota):'')+'</div>';
+      }
+      const lab = document.createElement('label');
+      lab.className = 'pers-ex'+(selPers.has(ex.nombre)?' sel':'');
+      lab.innerHTML = '<input type="checkbox"'+(selPers.has(ex.nombre)?' checked':'')+'>'
+        + '<div class="ex-info"><div class="ex-name">'+escHtml(ex.nombre)+'</div>'
+        + '<div class="ex-meta">'+ex.series+' series · '+ex.repMin+(ex.repMin!==ex.repMax?'–'+ex.repMax:'')+' reps'+(ex.notas?' · <em>'+escHtml(ex.notas)+'</em>':'')+'</div>'
+        + lastHtml+'</div>';
+      lab.querySelector('input').addEventListener('change', e=>{
+        if(e.target.checked) selPers.add(ex.nombre); else selPers.delete(ex.nombre);
+        lab.classList.toggle('sel', e.target.checked);
+        updatePersUI(grupos);
+      });
+      det.appendChild(lab);
+    });
+    cont.appendChild(det);
+  });
+  updatePersUI(grupos);
+}
+
+// Contadores por grupo y texto del boton principal
+function updatePersUI(grupos){
+  document.querySelectorAll('.pers-cnt').forEach(el=>{
+    const g = grupos[parseInt(el.dataset.gi)];
+    const n = g ? g.ejercicios.filter(e=>selPers.has(e.nombre)).length : 0;
+    el.textContent = n ? n+' elegido'+(n!==1?'s':'') : '';
+  });
+  const btn = document.getElementById('btn-reg-sess');
+  if(btn){
+    btn.textContent = selPers.size ? '➕ Empezar entrenamiento ('+selPers.size+')' : '➕ Elige ejercicios para empezar';
+    btn.disabled = selPers.size === 0;
+  }
+}
+
+function openNewSessionPers(){
+  const porNombre = new Map();
+  catalogoPers(activeCiclo?.programa||[]).forEach(g=>g.ejercicios.forEach(ex=>porNombre.set(ex.nombre, ex)));
+  const elegidos = [...selPers].filter(n=>porNombre.has(n)).map(n=>porNombre.get(n));
+  if(!elegidos.length){ showToast('⚠️ Elige al menos un ejercicio'); return; }
+  persDia = {dia:'Entreno libre', ejercicios:elegidos};
+  document.getElementById('grp-sel-dia').classList.add('hide');
+  document.getElementById('grp-sess-nombre').classList.remove('hide');
+  document.getElementById('sess-nombre').value = '';
+  document.getElementById('sess-date').value = todayISO();
+  renderSessionForm();
+  // Borrador sin guardar de esta MISMA seleccion de ejercicios
+  const raw = localStorage.getItem(getDraftKey());
+  if(raw){
+    try {
+      const draft = JSON.parse(raw);
+      if(draft.pers && JSON.stringify(draft.ejercicios) === JSON.stringify(elegidos.map(e=>e.nombre))){
+        document.getElementById('sess-nombre').value = draft.nombre || '';
+        (draft.entries||[]).forEach((entry,eIdx)=>{
+          (entry.series||[]).forEach((s,sIdx)=>{
+            const rEl = document.getElementById('reps_'+eIdx+'_'+sIdx);
+            const kEl = document.getElementById('kg_'+eIdx+'_'+sIdx);
+            if(rEl && s.reps !== '') rEl.value = s.reps;
+            if(kEl && s.kg !== '')   kEl.value = s.kg;
+          });
+          const nEl = document.getElementById('nota_'+eIdx);
+          if(nEl && entry.nota) nEl.value = entry.nota;
+          if(entry.sensacion){
+            const btns = document.querySelectorAll('#sens_'+eIdx+' .sens-btn');
+            btns.forEach(btn => {
+              if(btn.getAttribute('onclick') && btn.getAttribute('onclick').includes("'"+entry.sensacion+"'"))
+                setSens(eIdx, entry.sensacion, btn);
+            });
+          }
+        });
+        showToast('📝 Borrador recuperado');
+      } else {
+        localStorage.removeItem(getDraftKey());
+      }
+    } catch(e){ localStorage.removeItem(getDraftKey()); }
+  }
+  openModal('modal-session');
+}
+
+// Admin: activar/desactivar los entrenamientos personalizables de un cliente
+async function togglePersonalizableCliente(cb){
+  var activar = cb.checked;
+  try {
+    await sbPatch('clientes', 'id=eq.' + editClientId, {personalizable: activar});
+    showToast(activar ? '✅ Entrenamientos personalizables activados' : 'Entrenamientos personalizables desactivados');
+    if(currentUser && currentUser.id === editClientId){ currentUser.personalizable = activar; selPers.clear(); renderTabla(); }
+  } catch(e){
+    console.error('togglePersonalizableCliente', e);
+    cb.checked = !activar;
+    showToast('❌ No se pudo cambiar. ¿Está creada la columna "personalizable" en Supabase?');
+  }
+}
+
+// ═══════════════════════════════════════════
 // SESSION MODAL
 // ═══════════════════════════════════════════
 function openNewSession() {
   const prog=activeCiclo?.programa||[];
   if(!prog.length){ showToast('⚠️ Sin programa asignado'); return; }
+  if(esPersonalizable()){ openNewSessionPers(); return; }
+  persDia = null;
+  document.getElementById('grp-sel-dia').classList.remove('hide');
+  document.getElementById('grp-sess-nombre').classList.add('hide');
   const sel=document.getElementById('sel-dia');
   sel.innerHTML='';
   prog.forEach((d,i)=>{
@@ -1920,9 +2100,13 @@ function openNewSession() {
 let sessNotasCache = [];
 function renderSessionForm() {
   sessNotasCache = [];
-  const diaIdx=parseInt(document.getElementById('sel-dia').value);
-  activeDia = diaIdx; // keep activeDia in sync
-  const dia=(activeCiclo?.programa||[])[diaIdx];
+  let dia;
+  if(persDia){ dia = persDia; }
+  else {
+    const diaIdx=parseInt(document.getElementById('sel-dia').value);
+    activeDia = diaIdx; // keep activeDia in sync
+    dia=(activeCiclo?.programa||[])[diaIdx];
+  }
   if(!dia) return;
   const body=document.getElementById('session-form-body');
   body.innerHTML='';
@@ -2027,7 +2211,7 @@ function saveDraft(){
   const fecha = document.getElementById('sess-date')?.value;
   if(!selEl || !fecha) return;
   const diaIdx = selEl.value;
-  const dia = (activeCiclo?.programa||[])[parseInt(diaIdx)];
+  const dia = persDia || (activeCiclo?.programa||[])[parseInt(diaIdx)];
   if(!dia) return;
   const entries = [];
   dia.ejercicios.forEach((ex,eIdx)=>{
@@ -2042,7 +2226,9 @@ function saveDraft(){
     const notaVal = document.getElementById('nota_'+eIdx)?.value || '';
     entries.push({ejercicio:ex.nombre, series, sensacion:sensBtn?.dataset.sel||null, nota:notaVal});
   });
-  localStorage.setItem(getDraftKey(), JSON.stringify({diaIdx,entries}));
+  localStorage.setItem(getDraftKey(), JSON.stringify(persDia
+    ? {pers:true, nombre:document.getElementById('sess-nombre')?.value||'', ejercicios:persDia.ejercicios.map(e=>e.nombre), entries}
+    : {diaIdx,entries}));
 }
 
 function loadDraft(){ /* inlined in openNewSession */ }
@@ -2052,10 +2238,13 @@ function clearDraft(){
 }
 
 async function saveSession(){
+  const esPers=!!persDia;
   const diaIdx=parseInt(document.getElementById('sel-dia').value);
   const fecha=document.getElementById('sess-date').value;
-  const dia=(activeCiclo?.programa||[])[diaIdx];
+  const dia=esPers ? persDia : (activeCiclo?.programa||[])[diaIdx];
   if(!fecha||!dia) return;
+  const nombreSes=esPers ? (document.getElementById('sess-nombre').value||'').trim() : '';
+  if(esPers && !nombreSes){ showToast('⚠️ Ponle un nombre a la sesión'); return; }
   const entries=[];
   dia.ejercicios.forEach((ex,eIdx)=>{
     if(ex.informativo === true || ex.informativo === 'true') return;
@@ -2074,9 +2263,10 @@ async function saveSession(){
   const btn=document.getElementById('btn-save-sess');
   btn.textContent='Guardando...'; btn.disabled=true;
   try {
-    const [saved]=await sbPost('sesiones',{cliente_id:currentUser.id,fecha,dia_nombre:dia.dia,entries,ciclo_id:activeCiclo?.id||null});
+    const [saved]=await sbPost('sesiones',{cliente_id:currentUser.id,fecha,dia_nombre:esPers?nombreSes:dia.dia,entries,ciclo_id:activeCiclo?.id||null});
     sessions.unshift(saved);
     clearDraft();
+    if(esPers) selPers.clear();
     closeModal('modal-session');
     showToast('✅ Sesión guardada');
     renderTabla();
@@ -2177,7 +2367,7 @@ function renderProg(){
   const dias=[...new Set(sessions.map(s=>s.dia_nombre))];
   const fb=document.getElementById('prog-filter');
   fb.innerHTML='';
-  [['all','Todos'],...dias.map(d=>[d,d])].forEach(([val,label])=>{
+  [['all','Todos'],...(esPersonalizable()?[]:dias).map(d=>[d,d])].forEach(([val,label])=>{
     const btn=document.createElement('button');
     btn.className='prog-filter-btn'+(progFilter===val?' active':'');
     btn.textContent=label; btn.onclick=()=>{ progFilter=val; renderProg(); };
@@ -2558,6 +2748,7 @@ function openNewClient(){
   editClientId=null;
   document.getElementById('modal-client-title').textContent='Nuevo Cliente';
   document.getElementById('hyrox-section').classList.add('hide');
+  document.getElementById('personalizable-section').classList.add('hide');
   document.getElementById('entrenador-section').classList.add('hide');
   document.getElementById('ficha-admin-top').style.display = '';
   document.getElementById('cl-nombre').value='';
@@ -2593,11 +2784,13 @@ async function openEditClient(id, soloEntrenador){
     document.getElementById('evaluaciones-activas-section').classList.remove('hide');
     document.getElementById('hyrox-section').classList.remove('hide');
     document.getElementById('cl-hyrox').checked = c.hyrox_activo === true;
+    document.getElementById('personalizable-section').classList.remove('hide');
+    document.getElementById('cl-personalizable').checked = c.personalizable === true;
     document.getElementById('entrenador-section').classList.remove('hide');
     document.getElementById('cl-es-entrenador').checked = c.es_entrenador === true;
     await cargarEntrenadoresSelect(c);
     var limitada = soloEntrenador === true;
-    ['ficha-admin-top','evaluaciones-activas-section','hyrox-section','entrenador-section'].forEach(function(i){ document.getElementById(i).style.display = limitada ? 'none' : ''; });
+    ['ficha-admin-top','evaluaciones-activas-section','hyrox-section','personalizable-section','entrenador-section'].forEach(function(i){ document.getElementById(i).style.display = limitada ? 'none' : ''; });
     await loadCiclosAdmin(id);
     renderEvalActivas(c);
     openModal('modal-client');
@@ -3516,7 +3709,7 @@ function openModal(id){
 }
 function closeModal(id){ 
   document.getElementById(id).classList.remove('open'); 
-  if(id === 'modal-session') updateRestFabVisibility();
+  if(id === 'modal-session'){ persDia = null; updateRestFabVisibility(); }
 }
 
 document.querySelectorAll('.modal-overlay').forEach(o=>{
