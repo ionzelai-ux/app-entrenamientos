@@ -75,6 +75,10 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
 .ex-meta{font-size:12px;color:var(--gt);margin-top:2px}
 .ex-video-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:rgba(151,39,46,.25);color:var(--granate-l);border:none;font-size:11px;margin-left:6px;flex-shrink:0;vertical-align:middle;cursor:pointer;padding:0}
 .ex-video-btn:active{background:var(--granate)}
+.sess-ex-title .ex-video-btn{width:34px;height:34px;font-size:14px;margin-left:10px}
+#modal-video{z-index:1100}
+.video-modal-aviso{font-size:13px;color:var(--gt);padding:10px 2px;line-height:1.5}
+.video-modal-aviso a{color:var(--yellow)}
 .video-modal-body{padding:4px 0 0}
 .video-modal-body video{width:100%;border-radius:12px;background:#000;display:block}
 .ciclo-dia{background:var(--gm);border:1px solid var(--gl);border-radius:12px;padding:12px;margin-bottom:12px}
@@ -2145,7 +2149,8 @@ function renderSessionForm() {
         + `</div></details>`
       : '';
     const block=document.createElement('div'); block.className='sess-ex-block';
-    block.innerHTML=`<div class="sess-ex-title">${ex.nombre}</div>
+    block.dataset.exnombre=ex.nombre;
+    block.innerHTML=`<div class="sess-ex-title">${ex.nombre}<span class="ex-video-slot"></span></div>
       <div class="sess-ex-sub">${ex.series} series · ${ex.repMin}–${ex.repMax} reps${ex.notas?' · '+ex.notas:''}</div>
       ${lastHtml}${setsHtml}
       <div class="form-group" style="margin-top:10px;margin-bottom:0">
@@ -2166,6 +2171,9 @@ function renderSessionForm() {
       </div>`;
     body.appendChild(block);
   });
+  // Vídeos de la batería junto al nombre de cada ejercicio (si aún no han cargado, se pintan al llegar)
+  pintarVideosRegistro();
+  if(bateriaVideos === null) ensureBateriaVideos().then(() => pintarVideosRegistro());
 }
 
 
@@ -3623,9 +3631,31 @@ async function ensureBateriaVideos(){ await ensureBateriaCatalogo(); return bate
 
 function openVideoModal(nombre, url){
   document.getElementById('video-modal-title').textContent = '🎥 ' + nombre;
-  document.getElementById('video-modal-body').innerHTML =
-    '<video src="'+url+'" autoplay loop muted playsinline controls></video>';
+  const body = document.getElementById('video-modal-body');
+  body.innerHTML = '<video autoplay loop muted playsinline controls></video>'
+    + '<div class="video-modal-aviso hide">No se puede reproducir aquí. <a href="'+url+'" target="_blank" rel="noopener">Abrir el vídeo en una pestaña nueva</a></div>';
+  const v = body.querySelector('video');
+  v.onerror = () => { const a = body.querySelector('.video-modal-aviso'); if(a) a.classList.remove('hide'); };
+  v.src = url;
   openModal('modal-video');
+}
+
+// Pone el botón ▶ de vídeo en cada ejercicio de la pantalla de registro de sesión
+function pintarVideosRegistro(){
+  if(!bateriaVideos) return;
+  document.querySelectorAll('#session-form-body .sess-ex-block').forEach(block => {
+    const slot = block.querySelector('.ex-video-slot');
+    if(!slot || slot.firstChild) return;
+    const video = bateriaVideos.get(normalizeExName(block.dataset.exnombre));
+    if(!video) return;
+    const vbtn = document.createElement('button');
+    vbtn.className = 'ex-video-btn';
+    vbtn.type = 'button';
+    vbtn.title = 'Ver vídeo de ' + video.nombre;
+    vbtn.textContent = '▶';
+    vbtn.onclick = (e) => { e.stopPropagation(); openVideoModal(video.nombre, video.url); };
+    slot.appendChild(vbtn);
+  });
 }
 
 function closeVideoModal(){
