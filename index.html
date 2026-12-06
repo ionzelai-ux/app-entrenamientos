@@ -719,10 +719,11 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
       <button class="crono-preset" onclick="applyPreset(40,20,6,this)">40/20 · 6r</button>
       <button class="crono-preset" onclick="applyPreset(45,15,4,this)">45/15 · 4r</button>
       <button class="crono-preset" onclick="applyPreset(60,30,4,this)">60/30 · 4r</button>
+      <button class="crono-preset" onclick="applyLadder(this)">3-7</button>
     </div>
 
     <!-- Config -->
-    <div class="crono-config">
+    <div class="crono-config" id="crono-config">
       <div class="form-row" style="margin-bottom:10px">
         <div class="form-group">
           <label class="form-label">Trabajo (seg)</label>
@@ -736,7 +737,7 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
     </div>
 
     <!-- Rounds -->
-    <div class="rounds-control">
+    <div class="rounds-control" id="crono-rounds-ctl">
       <div>
         <div class="rounds-label">Rondas</div>
         <div class="rounds-val" id="crono-rounds-display">8</div>
@@ -3764,6 +3765,7 @@ var cronoSecondsLeft = 0;
 var cronoTotalSeconds = 0;
 var cronoCurrentRound = 0;
 var cronoTotalRounds = 8;
+var cronoMode = 'std'; // std = intervalos normales | ladder = escalera 3-7
 var cronoAudioCtx = null;
 
 function getCronoAudio() {
@@ -3804,6 +3806,9 @@ function getCronoRest() {
 }
 
 function applyPreset(work, rest, rounds, btn) {
+  cronoMode = 'std';
+  document.getElementById('crono-config').classList.remove('hide');
+  document.getElementById('crono-rounds-ctl').classList.remove('hide');
   document.getElementById('crono-work').value = work;
   document.getElementById('crono-rest').value = rest;
   document.getElementById('crono-rounds').value = rounds;
@@ -3824,6 +3829,7 @@ function changeRounds(delta) {
 function cronoReset() {
   clearInterval(cronoTimer);
   cronoTimer = null;
+  if (cronoMode === 'ladder') { ladderReset(); return; }
   cronoState = 'idle';
   cronoCurrentRound = 0;
   var timeEl = document.getElementById('crono-time');
@@ -3844,6 +3850,7 @@ function cronoReset() {
 }
 
 function cronoToggle() {
+  if (cronoMode === 'ladder') { ladderMain(); return; }
   if (cronoState === 'idle' || cronoState === 'done') {
     // Start with 10s countdown
     getCronoAudio(); // unlock audio on user gesture
@@ -3997,6 +4004,151 @@ function updateCronoDisplay() {
     barEl.style.background = 'var(--yellow)';
     roundEl.textContent = 'Ronda ' + cronoCurrentRound + ' / ' + cronoTotalRounds + ' · Siguiente: TRABAJO';
   }
+}
+
+// ── Modo "3-7": escalera ascendente de repeticiones (3, 4, 5, 6, 7, 7) ──
+// Sin cuenta atrás inicial: "Iniciar" te dice cuántas reps hacer, y cada vez que pulsas
+// "HECHO" cuenta 15" de descanso y te enseña la serie siguiente. Tras la última no hay descanso.
+var LADDER_SEQ = [3, 4, 5, 6, 7, 7];
+var LADDER_REST = 15;
+var ladderIdx = 0;          // serie actual (0..5)
+var ladderState = 'idle';   // idle | ready (haciendo la serie) | rest | paused | done
+
+function applyLadder(btn) {
+  cronoMode = 'ladder';
+  document.getElementById('crono-config').classList.add('hide');
+  document.getElementById('crono-rounds-ctl').classList.add('hide');
+  document.querySelectorAll('.crono-preset').forEach(function(b){ b.classList.remove('active'); });
+  btn.classList.add('active');
+  cronoReset();
+}
+
+function ladderEls() {
+  return {
+    time: document.getElementById('crono-time'), phase: document.getElementById('crono-phase'),
+    round: document.getElementById('crono-round'), bar: document.getElementById('crono-bar'),
+    btn: document.getElementById('crono-btn-main')
+  };
+}
+
+function ladderReset() {
+  clearInterval(cronoTimer);
+  cronoTimer = null;
+  cronoState = 'idle';
+  ladderState = 'idle';
+  ladderIdx = 0;
+  var e = ladderEls();
+  e.time.textContent = '3-7';
+  e.time.className = 'crono-time countdown';
+  e.phase.textContent = 'Listo';
+  e.phase.style.color = 'var(--gt)';
+  e.round.textContent = LADDER_SEQ.join(' · ') + ' · descanso ' + LADDER_REST + '"';
+  e.bar.style.width = '100%';
+  e.bar.style.background = 'var(--granate)';
+  e.btn.textContent = '▶ Iniciar';
+  e.btn.className = 'crono-btn crono-btn-start';
+}
+
+function ladderMain() {
+  if (ladderState === 'idle' || ladderState === 'done') {
+    getCronoAudio(); // desbloquea el audio con el gesto del usuario
+    ladderIdx = 0;
+    ladderShowReady();
+  } else if (ladderState === 'ready') {
+    ladderSerieHecha();
+  } else if (ladderState === 'rest') {
+    ladderPause();
+  } else if (ladderState === 'paused') {
+    ladderResume();
+  }
+}
+
+function ladderShowReady() {
+  ladderState = 'ready';
+  var e = ladderEls();
+  var reps = LADDER_SEQ[ladderIdx];
+  e.phase.textContent = 'SERIE ' + (ladderIdx + 1) + ' / ' + LADDER_SEQ.length;
+  e.phase.style.color = 'var(--green)';
+  e.time.textContent = reps;
+  e.time.className = 'crono-time work';
+  e.round.textContent = 'Haz ' + reps + ' repeticiones · pulsa HECHO al acabar';
+  e.bar.style.width = Math.round((ladderIdx / LADDER_SEQ.length) * 100) + '%';
+  e.bar.style.background = 'var(--green)';
+  e.btn.textContent = '✓ HECHO';
+  e.btn.className = 'crono-btn crono-btn-start';
+  beepWork();
+}
+
+function ladderSerieHecha() {
+  if (ladderIdx >= LADDER_SEQ.length - 1) { ladderFinish(); return; }
+  ladderState = 'rest';
+  cronoSecondsLeft = LADDER_REST;
+  beepRest();
+  ladderShowRest();
+  ladderRunTick();
+}
+
+function ladderShowRest() {
+  var e = ladderEls();
+  var sig = ladderIdx + 1;
+  e.phase.textContent = 'DESCANSO';
+  e.phase.style.color = 'var(--yellow)';
+  e.time.textContent = cronoSecondsLeft;
+  e.time.className = 'crono-time rest';
+  e.round.textContent = 'Siguiente: serie ' + (sig + 1) + ' / ' + LADDER_SEQ.length + ' · ' + LADDER_SEQ[sig] + ' reps';
+  e.bar.style.width = Math.round((cronoSecondsLeft / LADDER_REST) * 100) + '%';
+  e.bar.style.background = 'var(--yellow)';
+  e.btn.textContent = '⏸ Pausar';
+  e.btn.className = 'crono-btn crono-btn-stop';
+}
+
+function ladderRunTick() {
+  clearInterval(cronoTimer);
+  cronoTimer = setInterval(function() {
+    cronoSecondsLeft--;
+    if (cronoSecondsLeft <= 3 && cronoSecondsLeft > 0) beepTick();
+    if (cronoSecondsLeft <= 0) {
+      clearInterval(cronoTimer);
+      cronoTimer = null;
+      ladderIdx++;
+      ladderShowReady();
+      return;
+    }
+    ladderShowRest();
+  }, 1000);
+}
+
+function ladderPause() {
+  clearInterval(cronoTimer);
+  cronoTimer = null;
+  ladderState = 'paused';
+  var btn = document.getElementById('crono-btn-main');
+  btn.textContent = '▶ Continuar';
+  btn.className = 'crono-btn crono-btn-start';
+}
+
+function ladderResume() {
+  ladderState = 'rest';
+  ladderShowRest();
+  ladderRunTick();
+}
+
+function ladderFinish() {
+  clearInterval(cronoTimer);
+  cronoTimer = null;
+  ladderState = 'done';
+  beepEnd();
+  var e = ladderEls();
+  var total = LADDER_SEQ.reduce(function(a, b){ return a + b; }, 0);
+  e.time.textContent = '✓';
+  e.time.className = 'crono-time done';
+  e.phase.textContent = '¡COMPLETADO!';
+  e.phase.style.color = 'var(--green)';
+  e.round.textContent = LADDER_SEQ.length + ' series · ' + total + ' repeticiones';
+  e.bar.style.width = '100%';
+  e.bar.style.background = 'var(--green)';
+  e.btn.textContent = '↺ Repetir';
+  e.btn.className = 'crono-btn crono-btn-start';
 }
 
 
