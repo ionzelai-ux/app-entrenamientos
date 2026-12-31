@@ -352,6 +352,23 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
 .crono-presets::-webkit-scrollbar{display:none}
 .crono-preset{flex:0 0 auto;padding:8px 14px;border-radius:16px;border:1.5px solid var(--gl);background:none;color:var(--gt);font-family:'Barlow Condensed',sans-serif;font-size:13px;font-weight:700;cursor:pointer;transition:all .2s;white-space:nowrap}
 .crono-preset.active{border-color:var(--granate);color:var(--cream);background:rgba(151,39,46,.15)}
+#cindy-panel{padding:6px 16px 20px;text-align:center}
+.cindy-sub{font-size:13px;color:var(--gt);line-height:1.5}
+.cindy-lbl{font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--gt);margin:16px 0 8px}
+.cindy-step{display:flex;align-items:center;justify-content:center;gap:18px}
+.cindy-step b{font-family:'Bebas Neue',sans-serif;font-size:56px;line-height:1;min-width:78px}
+.cindy-step button{width:52px;height:52px;border-radius:50%;border:none;background:var(--gl);color:var(--cream);font-size:24px;cursor:pointer}
+.cindy-chips{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+.cindy-big{width:100%;padding:34px 10px;border:none;border-radius:18px;background:var(--green);color:#fff;font-family:'Bebas Neue',sans-serif;font-size:38px;letter-spacing:2px;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.cindy-big:active{transform:scale(.97)}
+.cindy-row{display:flex;gap:8px;margin-top:10px}
+.cindy-row .crono-btn{font-size:15px;padding:14px 4px;white-space:nowrap;letter-spacing:1px}
+.cindy-top{display:flex;justify-content:space-between;font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:1px;margin:6px 0 2px}
+.cindy-time{font-family:'Bebas Neue',sans-serif;font-size:110px;line-height:1}
+.cindy-fase{font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:3px;margin-top:8px}
+.cindy-diff{font-family:'Bebas Neue',sans-serif;font-size:30px;min-height:36px}
+.cindy-list{margin-top:14px;text-align:left}
+.cindy-item{display:flex;justify-content:space-between;padding:7px 2px;border-bottom:1px solid var(--gl);font-size:14px}
 .rounds-control{display:flex;align-items:center;justify-content:space-between;background:var(--gd);border-radius:10px;padding:12px 14px;margin:0 14px 10px}
 .rounds-label{font-size:13px;color:var(--gt);font-weight:600;text-transform:uppercase;letter-spacing:.5px}
 .rounds-val{font-family:'Bebas Neue',sans-serif;font-size:28px;color:var(--cream)}
@@ -720,6 +737,7 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
       <button class="crono-preset" onclick="applyPreset(45,15,4,this)">45/15 · 4r</button>
       <button class="crono-preset" onclick="applyPreset(60,30,4,this)">60/30 · 4r</button>
       <button class="crono-preset" onclick="applyLadder(this)">3-7</button>
+      <button class="crono-preset" id="crono-preset-cindy" onclick="applyCindy(this)">Cindy</button>
     </div>
 
     <!-- Config -->
@@ -748,6 +766,7 @@ body{font-family:'Barlow',sans-serif;background:var(--black);color:var(--cream);
       </div>
     </div>
     <input type="hidden" id="crono-rounds" value="8">
+    <div id="cindy-panel" class="hide"></div>
 
     <!-- Display -->
     <div class="crono-display">
@@ -3806,6 +3825,7 @@ function getCronoRest() {
 }
 
 function applyPreset(work, rest, rounds, btn) {
+  if (!cindySalir()) return;
   cronoMode = 'std';
   document.getElementById('crono-config').classList.remove('hide');
   document.getElementById('crono-rounds-ctl').classList.remove('hide');
@@ -3829,6 +3849,9 @@ function changeRounds(delta) {
 function cronoReset() {
   clearInterval(cronoTimer);
   cronoTimer = null;
+  // Un Cindy a medias (p. ej. tras recargarse la app) se recupera al volver a Crono
+  if (cronoMode !== 'cindy' && cindyLeer('run', null)) { applyCindy(document.getElementById('crono-preset-cindy')); return; }
+  if (cronoMode === 'cindy') { cindyRender(); return; }
   if (cronoMode === 'ladder') { ladderReset(); return; }
   cronoState = 'idle';
   cronoCurrentRound = 0;
@@ -4015,6 +4038,7 @@ var ladderIdx = 0;          // serie actual (0..5)
 var ladderState = 'idle';   // idle | ready (haciendo la serie) | rest | paused | done
 
 function applyLadder(btn) {
+  if (!cindySalir()) return;
   cronoMode = 'ladder';
   document.getElementById('crono-config').classList.add('hide');
   document.getElementById('crono-rounds-ctl').classList.add('hide');
@@ -4153,6 +4177,271 @@ function ladderFinish() {
 
 
 
+
+// ── Modo "Cindy": 20' AMRAP de 5 dominadas, 10 flexiones y 15 sentadillas ──
+// Marcapasos con ritmo progresivo (se sale más rápido y se acaba más lento) y contador de rondas.
+// El tiempo se calcula con la hora real, así no se desvía aunque el móvil frene los temporizadores.
+var CINDY_DUR = 1200;
+var CINDY_PROG = [['Constante', 0], ['Suave', 4], ['Media', 8], ['Fuerte', 12]];  // segundos de más y de menos sobre la media
+var cindy = null;        // intento en curso
+var cindyTimer = null;
+var cindyLock = null;    // para que no se apague la pantalla
+
+function cindyKey(k){ return 'codek_cindy_' + k + '_' + ((currentUser && currentUser.id) || ''); }
+function cindyLeer(k, def){ try { var v = JSON.parse(localStorage.getItem(cindyKey(k))); return v == null ? def : v; } catch(e) { return def; } }
+function cindyGrabar(k, v){ try { if (v == null) localStorage.removeItem(cindyKey(k)); else localStorage.setItem(cindyKey(k), JSON.stringify(v)); } catch(e) {} }
+function cindyMejor(hist){ var m = null; hist.forEach(function(h){ if (!m || h.rondas * 30 + h.reps > m.rondas * 30 + m.reps) m = h; }); return m; }
+function cindyConfig(){ var m = cindyMejor(cindyLeer('hist', [])); return cindyLeer('cfg', { objetivo: m ? m.rondas + 1 : 15, prog: 8 }); }
+function cindyFmt(seg){ seg = Math.max(0, Math.round(seg)); return Math.floor(seg / 60) + ':' + ('0' + (seg % 60)).slice(-2); }
+
+// Duración objetivo de cada ronda: la primera media-d y la última media+d, subiendo de forma lineal
+function cindyTiempos(n, d){
+  var media = CINDY_DUR / n, out = [];
+  for (var i = 0; i < n; i++) out.push(media - d + (n > 1 ? 2 * d * i / (n - 1) : d));
+  return out;
+}
+// Segundo en el que deberías haber acabado la ronda k (más allá del objetivo, al ritmo de la última)
+function cindyMarca(tiempos, k){ var t = 0; for (var i = 0; i < k; i++) t += tiempos[Math.min(i, tiempos.length - 1)]; return t; }
+
+function applyCindy(btn) {
+  cronoMode = 'cindy';
+  clearInterval(cronoTimer); cronoTimer = null;
+  ['.crono-display', '.crono-bar-wrap', '.crono-controls'].forEach(function(q){ document.querySelector('#screen-crono ' + q).classList.add('hide'); });
+  document.getElementById('crono-config').classList.add('hide');
+  document.getElementById('crono-rounds-ctl').classList.add('hide');
+  document.getElementById('cindy-panel').classList.remove('hide');
+  document.querySelectorAll('.crono-preset').forEach(function(b){ b.classList.remove('active'); });
+  btn.classList.add('active');
+  cindyRender();
+}
+
+// Al cambiar a otro cronómetro. Devuelve false si el usuario prefiere no perder el Cindy.
+function cindySalir() {
+  if (cronoMode !== 'cindy') return true;
+  if (cindy && !cindy.guardado && !confirm('Tienes un Cindy sin terminar o sin guardar. ¿Descartarlo?')) return false;
+  cindyCerrar();
+  document.getElementById('cindy-panel').classList.add('hide');
+  ['.crono-display', '.crono-bar-wrap', '.crono-controls'].forEach(function(q){ document.querySelector('#screen-crono ' + q).classList.remove('hide'); });
+  return true;
+}
+function cindyCerrar() {
+  clearInterval(cindyTimer); cindyTimer = null;
+  cindyDespierto(false);
+  cindy = null;
+  cindyGrabar('run', null);
+}
+function cindyDespierto(si) {
+  if (si && navigator.wakeLock) navigator.wakeLock.request('screen').then(function(l){ cindyLock = l; }).catch(function(){});
+  if (!si && cindyLock) { cindyLock.release().catch(function(){}); cindyLock = null; }
+}
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState === 'visible' && cindy && !cindy.fin) cindyDespierto(true);
+});
+
+function cindyRender() {
+  if (!cindy) {
+    var g = cindyLeer('run', null);
+    if (g && Date.now() - g.inicio < 2 * 3600 * 1000) cindy = g;
+    else if (g) cindyGrabar('run', null);
+  }
+  if (!cindy) return cindyPintarInicio();
+  if (cindy.guardado) return cindyPintarResultado();
+  if (cindy.fin) return cindyPintarReps();
+  cindyPintarRun();
+  if (!cindyTimer) { cindyDespierto(true); cindyTimer = setInterval(cindyTick, 200); }
+}
+
+function cindyPintarInicio() {
+  var c = cindyConfig(), hist = cindyLeer('hist', []), mejor = cindyMejor(hist);
+  var t = cindyTiempos(c.objetivo, c.prog);
+  var medio = 0; while (cindyMarca(t, medio + 1) <= 600.5) medio++;
+  var chips = CINDY_PROG.map(function(p){ return '<button class="crono-preset' + (c.prog === p[1] ? ' active' : '') + '" onclick="cindyAjustar(0,' + p[1] + ')">' + p[0] + '</button>'; }).join('');
+  var lista = hist.slice(0, 5).map(function(h){ return '<div class="cindy-item"><span>' + formatDateShort(h.fecha) + '</span><span><strong>' + h.rondas + ' + ' + h.reps + '</strong> · objetivo ' + h.objetivo + '</span></div>'; }).join('');
+  document.getElementById('cindy-panel').innerHTML =
+    '<div class="cindy-sub">20 min AMRAP · 5 dominadas · 10 flexiones · 15 sentadillas</div>'
+    + (mejor ? '<div class="cindy-sub">Tu mejor marca: <strong style="color:var(--cream)">' + mejor.rondas + ' + ' + mejor.reps + '</strong></div>' : '')
+    + '<div class="cindy-lbl">Objetivo de rondas</div>'
+    + '<div class="cindy-step"><button onclick="cindyAjustar(-1)">−</button><b>' + c.objetivo + '</b><button onclick="cindyAjustar(1)">+</button></div>'
+    + '<div class="cindy-lbl">Progresión del ritmo</div><div class="cindy-chips">' + chips + '</div>'
+    + '<div class="cindy-sub" style="margin:14px 0">Ronda 1 en <strong style="color:var(--cream)">' + cindyFmt(t[0]) + '</strong> · ronda ' + c.objetivo + ' en <strong style="color:var(--cream)">' + cindyFmt(t[t.length - 1]) + '</strong><br>En el minuto 10 debes llevar ' + medio + ' rondas</div>'
+    + '<button class="cindy-big" onclick="cindyEmpezar()">▶ Empezar</button>'
+    + (lista ? '<div class="cindy-list"><div class="cindy-lbl">Tus últimos intentos</div>' + lista + '</div>' : '');
+}
+
+function cindyAjustar(delta, prog) {
+  var c = cindyConfig();
+  c.objetivo = Math.max(5, Math.min(35, c.objetivo + delta));
+  if (prog !== undefined) c.prog = prog;
+  cindyGrabar('cfg', c);
+  cindyPintarInicio();
+}
+
+function cindyEmpezar() {
+  getCronoAudio(); // desbloquea el audio con el gesto del usuario
+  var c = cindyConfig();
+  cindyGrabar('cfg', c);
+  cindy = { inicio: Date.now() + 10000, pausaEn: null, objetivo: c.objetivo, prog: c.prog, tiempos: cindyTiempos(c.objetivo, c.prog), taps: [], aviso: 1, sec: null, fin: false };
+  cindyGrabar('run', cindy);
+  cindyRender();
+}
+
+function cindyElapsed(){ return ((cindy.pausaEn || Date.now()) - cindy.inicio) / 1000; }
+
+function cindyTick() {
+  if (!cindy || cindy.fin) return;
+  var t = cindyElapsed();
+  if (t >= CINDY_DUR) { cindyTerminar(); return; }
+  var seg = Math.floor(t);
+  if (!cindy.pausaEn && seg !== cindy.sec) {
+    var primera = cindy.sec === null;
+    cindy.sec = seg;
+    if (seg < 0) { if (-seg <= 3 && !primera) beepTick(); }
+    else if (seg === 0) beepWork();
+    else {
+      // Marca del marcapasos: toca empezar la ronda siguiente
+      var pitar = false;
+      while (cindyMarca(cindy.tiempos, cindy.aviso) <= t) { cindy.aviso++; pitar = true; }
+      if (pitar) { if (cindy.taps.length >= cindy.aviso - 1) beepWork(); else beepRest(); }
+      else {
+        var falta = Math.ceil(cindyMarca(cindy.tiempos, cindy.aviso) - t);
+        if (cindy.taps.length >= cindy.aviso && falta <= 3) beepTick();  // estás descansando y vas a salir
+        if (CINDY_DUR - seg <= 3) beepTick();
+      }
+    }
+  }
+  cindyActualizar(t);
+}
+
+function cindyPintarRun() {
+  document.getElementById('cindy-panel').innerHTML =
+    '<div class="cindy-top"><span id="cindy-quedan"></span><span id="cindy-hechas"></span></div>'
+    + '<div class="crono-bar-wrap" style="margin:0"><div class="crono-bar" id="cindy-bar" style="background:var(--granate)"></div></div>'
+    + '<div class="cindy-fase" id="cindy-fase"></div>'
+    + '<div class="cindy-time" id="cindy-time"></div>'
+    + '<div class="cindy-diff" id="cindy-diff"></div>'
+    + '<div class="cindy-sub" id="cindy-info" style="margin-bottom:10px;min-height:20px"></div>'
+    + '<button class="cindy-big" onclick="cindyRonda()">✓ Ronda hecha</button>'
+    + '<div class="cindy-row"><button class="crono-btn crono-btn-reset" onclick="cindyDeshacer()">↶ Deshacer</button>'
+    + '<button class="crono-btn crono-btn-reset" id="cindy-pausa" onclick="cindyPausa()"></button>'
+    + '<button class="crono-btn crono-btn-reset" onclick="cindyFinManual()">■ Terminar</button></div>';
+  cindyActualizar(cindyElapsed());
+}
+
+function cindyActualizar(t) {
+  var timeEl = document.getElementById('cindy-time');
+  if (!timeEl) return;
+  var hechas = cindy.taps.length, fase = document.getElementById('cindy-fase');
+  var color, texto, grande;
+  if (t < 0) { texto = 'PREPÁRATE'; grande = Math.ceil(-t); color = 'var(--cream)'; }
+  else if (hechas && t < cindyMarca(cindy.tiempos, hechas)) { texto = 'DESCANSA · SALES EN'; grande = cindyFmt(Math.ceil(cindyMarca(cindy.tiempos, hechas) - t)); color = 'var(--yellow)'; }
+  else {
+    var queda = cindyMarca(cindy.tiempos, hechas + 1) - t;
+    texto = 'RONDA ' + (hechas + 1) + (queda < 0 ? ' · VAS TARDE' : '');
+    grande = queda < 0 ? '+' + cindyFmt(-queda) : cindyFmt(Math.ceil(queda));
+    color = queda < 0 ? 'var(--red)' : 'var(--green)';
+  }
+  if (cindy.pausaEn) texto = 'EN PAUSA';
+  fase.textContent = texto; fase.style.color = color;
+  timeEl.textContent = grande; timeEl.style.color = color;
+  document.getElementById('cindy-quedan').textContent = 'Quedan ' + cindyFmt(Math.ceil(CINDY_DUR - Math.max(0, t)));
+  document.getElementById('cindy-hechas').textContent = 'Hechas ' + hechas + ' / ' + cindy.objetivo;
+  document.getElementById('cindy-bar').style.width = Math.max(0, Math.min(100, t / CINDY_DUR * 100)) + '%';
+  document.getElementById('cindy-pausa').textContent = cindy.pausaEn ? '▶ Seguir' : '⏸ Pausar';
+  var diff = document.getElementById('cindy-diff'), info = document.getElementById('cindy-info');
+  if (!hechas) { diff.textContent = ''; info.textContent = 'Esta ronda: ' + cindyFmt(cindy.tiempos[0]); return; }
+  var ultima = cindy.taps[hechas - 1];
+  var d = Math.round(cindyMarca(cindy.tiempos, hechas) - ultima);
+  var atraso = t - cindyMarca(cindy.tiempos, hechas + 1);
+  if (atraso > 0) d = -Math.round(atraso);   // si la ronda en curso ya va tarde, manda eso
+  diff.textContent = d >= 0 ? '+' + d + ' s por delante' : '−' + (-d) + ' s por detrás';
+  diff.style.color = d >= 0 ? 'var(--green)' : 'var(--red)';
+  var ratio = ultima / cindyMarca(cindy.tiempos, hechas), k = hechas;
+  while (k < 60 && cindyMarca(cindy.tiempos, k + 1) * ratio <= CINDY_DUR + 0.5) k++;
+  info.textContent = 'A este ritmo: ' + k + ' rondas · esta ronda: ' + cindyFmt(cindy.tiempos[Math.min(hechas, cindy.tiempos.length - 1)]);
+}
+
+function cindyRonda() {
+  if (!cindy || cindy.fin || cindy.pausaEn) return;
+  var t = cindyElapsed();
+  var ultima = cindy.taps.length ? cindy.taps[cindy.taps.length - 1] : 0;
+  if (t - ultima < 15) return;   // evita contar dos veces por un doble toque
+  cindy.taps.push(t);
+  beep(1200, 0.08, 0.6);
+  cindyGrabar('run', cindy);
+  cindyActualizar(t);
+}
+function cindyDeshacer() {
+  if (!cindy || !cindy.taps.length) return;
+  cindy.taps.pop();
+  cindyGrabar('run', cindy);
+  cindyActualizar(cindyElapsed());
+}
+function cindyPausa() {
+  if (!cindy) return;
+  if (cindy.pausaEn) { cindy.inicio += Date.now() - cindy.pausaEn; cindy.pausaEn = null; }
+  else cindy.pausaEn = Date.now();
+  cindyGrabar('run', cindy);
+  cindyActualizar(cindyElapsed());
+}
+function cindyFinManual() { if (confirm('¿Terminar el Cindy ya?')) cindyTerminar(); }
+function cindyTerminar() {
+  clearInterval(cindyTimer); cindyTimer = null;
+  cindy.fin = true; cindy.reps = 0;
+  cindyGrabar('run', cindy);
+  cindyDespierto(false);
+  beepEnd();
+  cindyPintarReps();
+}
+
+function cindyPintarReps() {
+  document.getElementById('cindy-panel').innerHTML =
+    '<div class="cindy-fase" style="color:var(--green)">¡TIEMPO!</div>'
+    + '<div class="cindy-time">' + cindy.taps.length + '</div><div class="cindy-sub">rondas completas</div>'
+    + '<div class="cindy-lbl">Repeticiones de la ronda a medias</div>'
+    + '<div class="cindy-step"><button onclick="cindyReps(-1)">−</button><b>' + cindy.reps + '</b><button onclick="cindyReps(1)">+</button></div>'
+    + '<div class="cindy-chips" style="margin:12px 0 18px">' + [['Nada', 0], ['5 dominadas', 5], ['+ 10 flexiones', 15]].map(function(a){ return '<button class="crono-preset" onclick="cindyReps(0,' + a[1] + ')">' + a[0] + '</button>'; }).join('') + '</div>'
+    + '<button class="cindy-big" onclick="cindyGuardar()">Guardar</button>'
+    + '<div class="cindy-row"><button class="crono-btn crono-btn-reset" onclick="cindyDescartar()">Descartar</button></div>';
+}
+function cindyReps(delta, fijo) {
+  cindy.reps = fijo !== undefined ? fijo : Math.max(0, Math.min(29, cindy.reps + delta));
+  cindyGrabar('run', cindy);
+  cindyPintarReps();
+}
+function cindyDescartar() {
+  if (!confirm('¿Descartar este intento?')) return;
+  cindyCerrar(); cindyRender();
+}
+function cindyGuardar() {
+  var hist = cindyLeer('hist', []), antes = cindyMejor(hist);
+  var hoy = new Date();
+  var fecha = hoy.getFullYear() + '-' + ('0' + (hoy.getMonth() + 1)).slice(-2) + '-' + ('0' + hoy.getDate()).slice(-2);
+  var intento = { fecha: fecha, rondas: cindy.taps.length, reps: cindy.reps, objetivo: cindy.objetivo, prog: cindy.prog, splits: cindy.taps.map(function(x){ return Math.round(x * 10) / 10; }) };
+  hist.unshift(intento);
+  cindyGrabar('hist', hist.slice(0, 30));
+  // si has llegado al objetivo, la próxima vez te propone una ronda más
+  if (intento.rondas >= intento.objetivo) cindyGrabar('cfg', { objetivo: intento.rondas + 1, prog: intento.prog });
+  cindy.guardado = { intento: intento, antes: antes };
+  cindyGrabar('run', null);
+  cindyPintarResultado();
+}
+function cindyPintarResultado() {
+  var i = cindy.guardado.intento, antes = cindy.guardado.antes;
+  var dif = antes ? (i.rondas * 30 + i.reps) - (antes.rondas * 30 + antes.reps) : null;
+  var msg = !antes ? 'Primer intento guardado' : dif > 0 ? '¡Nueva marca! +' + dif + ' reps sobre tu mejor' : dif === 0 ? 'Igualas tu mejor marca' : 'A ' + (-dif) + ' reps de tu mejor marca';
+  var t = cindy.tiempos, prev = 0;
+  var filas = i.splits.map(function(x, k){
+    var dur = x - prev; prev = x;
+    var obj = t[Math.min(k, t.length - 1)];
+    return '<div class="cindy-item"><span>Ronda ' + (k + 1) + '</span><span><strong style="color:' + (dur <= obj + 0.5 ? 'var(--green)' : 'var(--red)') + '">' + cindyFmt(dur) + '</strong> <span style="color:var(--gt)">(objetivo ' + cindyFmt(obj) + ')</span></span></div>';
+  }).join('');
+  document.getElementById('cindy-panel').innerHTML =
+    '<div class="cindy-time">' + i.rondas + ' + ' + i.reps + '</div>'
+    + '<div class="cindy-diff" style="color:var(--yellow)">' + msg + '</div>'
+    + '<button class="cindy-big" style="margin-top:14px" onclick="cindyVolver()">Volver</button>'
+    + '<div class="cindy-list">' + filas + '</div>';
+}
+function cindyVolver() { cindyCerrar(); cindyRender(); }
 
 // ═══════════════════════════════════════════════
 // DISPLAY NAME PÚBLICO (para ranking / muro)
